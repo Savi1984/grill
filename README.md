@@ -12,6 +12,14 @@ A local desktop dashboard for **Claude Code** and other AI coding agents, for ma
 - **Phone access (optional):** see your sessions, get notifications and answer Claude from your phone over
   [Tailscale](https://tailscale.com), with paired devices only.
 
+![Dashboard: live sessions, today's tokens and recent activity across a personal and a work account](docs/screenshots/dashboard.png)
+
+| Usage and plan limits | Past sessions |
+|---|---|
+| ![Usage: plan limits per account and tokens per day](docs/screenshots/usage.png) | ![Sessions: searchable history with what was asked and what changed](docs/screenshots/sessions.png) |
+
+*Screenshots use made-up demo data.*
+
 | Folder | Platform | Start here |
 |---|---|---|
 | [`mac/`](mac) | macOS 11+ (menu-bar app) | [mac/README.md](mac/README.md) |
