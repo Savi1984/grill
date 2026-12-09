@@ -1,0 +1,34 @@
+# environments and caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+build/
+dist/
+*.zip
+
+# never commit personal data: these live outside this folder, but just in case
+chroma_db/
+models/
+state/
+logs/
+*.log
+sessions.json
+settings.json
+*.bak-*
+
+# gRill data files (they live in %LOCALAPPDATA%\AgentDashboard, never in this folder; just in case)
+accounts.json
+instance.json
+open-tabs.json
+session-names.json
+chat-choices.json
+wsl-cache.json
+wsl-sessions.json
+phone_devices.json
+phone_replies.jsonl
+phone_vapid.pem
+*.pem
+desktop.log
+webview/

@@ -1,0 +1,19 @@
+# environments and caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+build/
+dist/
+*.zip
+
+# never commit personal data: these live outside this folder, but just in case
+chroma_db/
+models/
+state/
+logs/
+*.log
+sessions.json
+settings.json
+*.bak-*

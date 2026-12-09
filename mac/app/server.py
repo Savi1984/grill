@@ -1,0 +1,395 @@
+"""gRill (macOS) - local HTTP API + UI server used by AgentDashboard.py.
+
+Binds to 127.0.0.1 only; data never leaves this machine. Can also be run standalone for debugging
+(opens in your browser; folder pickers and notifications need the app window):
+    python3 app/server.py --port 8770
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+import queue
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import agentscan
+import chat
+import limitwatch
+import macos
+import menubar
+import package
+import phone
+import phone_server
+import rag
+import rag_search
+import usage
+from agentscan import Scanner
+from names import Names, clean as clean_name
+from restore import Restore
+from terminals import TerminalManager
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(HERE, "static")
+LAUNCHER = os.path.normpath(os.path.join(HERE, "..", "AgentDashboard.py"))
+APP_BUNDLE = os.path.join(macos.HOME, "Applications", "gRill.app")
+LOGIN_LABEL = "com.agentdashboard.app"
+ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
+scanner = Scanner(interval=4.0)
+scanner.on_session_end = rag.session_ended  # update the linked Local RAG when a session stops/closes
+terminals = TerminalManager()
+names = Names(scanner, terminals)
+restore = Restore(scanner, terminals, names)
+limits = limitwatch.Watcher(scanner)
+window_hooks = {}  # set by AgentDashboard.py: {"show": fn, "js": fn(code)}
+
+
+def start_background():
+    scanner.start()
+    limits.start()
+    phone_server.start(scanner, terminals, names, menubar.attention)
+mimetypes.add_type("text/javascript", ".js")
+
+
+# ------------------------------------------------------------------ start at login (launchd agent)
+def startup_enabled():
+    return os.path.isfile(macos.agent_path(LOGIN_LABEL))
+
+
+def set_startup(enabled):
+    if not enabled:
+        p = macos.agent_path(LOGIN_LABEL)
+        if os.path.isfile(p):
+            os.remove(p)  # takes effect at the next login; nothing to stop now
+        return False
+    args = ["/usr/bin/open", "-a", APP_BUNDLE] if os.path.isdir(APP_BUNDLE) else [sys.executable, LAUNCHER]
+    macos.write_agent(LOGIN_LABEL, args)  # loaded by launchd at the next login (not now: the app is already running)
+    return startup_enabled()
+
+
+def settings_payload(include_tools=False):
+    s = agentscan.load_settings()
+    saved = {agentscan._norm(x["dir"]) for x in s["claudeProfiles"]}
+    profiles = [{"name": p["account"]["profileName"], "dir": p["configDir"], "identity": p["account"]["identity"],
+                 "signedIn": p["account"]["signedIn"], "plan": p["account"].get("plan"),
+                 "org": p["account"].get("org"), "label": p["account"]["label"],
+                 "isDefault": p["account"]["profileName"] == "Default",
+                 "usageRecorder": p["account"].get("usageRecorder"),
+                 "accountId": p["account"]["id"], "limits": limitwatch.live_limits(p["account"]),
+                 "saved": agentscan._norm(p["configDir"]) in saved}
+                for p in agentscan.claude_profiles(s)]
+    out = {
+        "settings": {k: s[k] for k in agentscan.DEFAULT_SETTINGS},
+        "firstRun": s["firstRun"],
+        "profiles": profiles,
+        "accounts": scanner.snapshot().get("accounts", []),
+        "startAtLogin": startup_enabled(),
+        "paths": {"settings": agentscan.SETTINGS_PATH, "data": agentscan.DATA_DIR, "app": os.path.dirname(HERE),
+                  "home": agentscan.HOME, "ragScripts": rag.scripts_dir(s)},
+        "requirements": {"terminals": terminals.available, "psutil": macos.psutil is not None},
+        "app": package.info(),
+        "detectedClaude": agentscan.claude_exe(s),
+        "platform": "mac",
+    }
+    if include_tools:
+        out["tools"] = agentscan.detect_tools(s)
+    return out
+
+
+def attention_notify(body):
+    s = agentscan.load_settings()
+    kind = "input" if body.get("kind") == "input" else "done"
+    clean = lambda v, n: re.sub(r"[\x00-\x1f\x7f]", " ", str(v or "")).strip()[:n]  # noqa: E731
+    name = clean(body.get("name"), 60) or "A session"
+    detail = clean(body.get("detail"), 120)
+    res = {"ok": True, "shown": False, "bounced": False}
+    away = body.get("away", True) is not False
+    res["phone"] = phone.session_alert(kind, clean(body.get("account"), 30), name, away,
+                                       clean(body.get("sessionId"), 80) or None, clean(body.get("accountId"), 300) or None)
+    if not away:  # the page already showed a toast
+        return res
+    if s.get("notifications", True):
+        res["shown"] = macos.notify(("Needs your input: " if kind == "input" else "Finished: ") + name[:40],
+                                    detail or ("Claude is waiting for you." if kind == "input" else "The session is done."),
+                                    "gRill")
+    if s.get("dockBounce", True):
+        res["bounced"] = macos.bounce_dock(critical=kind == "input")
+    return res
+
+
+def attention_summary(body):
+    n_in, n_done = int(body.get("input") or 0), int(body.get("done") or 0)
+    items = [{"kind": "input" if i.get("kind") == "input" else "done",
+              "name": re.sub(r"[\x00-\x1f\x7f]", " ", str(i.get("name") or ""))[:60],
+              "terminalId": i.get("terminalId") if re.fullmatch(r"t\d+", str(i.get("terminalId") or "")) else None}
+             for i in (body.get("items") or [])[:10] if isinstance(i, dict)]
+    menubar.attention.update(input=n_in, done=n_done, items=items)
+    macos.dock_badge(str(n_in + n_done) if n_in + n_done else "")
+    return {"ok": True}
+
+
+def show_window(_body):
+    fn = window_hooks.get("show")
+    if fn:
+        fn()
+    return {"ok": True}
+
+
+# POST actions: path -> fn(body) -> dict. All of them get the same checks (see do_POST).
+POSTS = {
+    "/api/resume": lambda b: scanner.resume_session(str(b.get("sessionId", "")), terminals,
+                                                    title=names.get(str(b.get("sessionId", "")))),
+    "/api/session/new": lambda b: _new_session(b),
+    "/api/session/rename": names.rename,
+    "/api/profile/login": lambda b: scanner.login_profile(b.get("profileDir"), terminals),
+    "/api/rag/search": rag_search.search,
+    "/api/rag/open": rag_search.open_note,
+    "/api/rag/update": lambda b: rag.update_now(str(b.get("path", ""))),
+    "/api/rag/link": lambda b: rag.link_profile(str(b.get("profileDir", "")), b.get("path") or None),
+    "/api/rag/create": lambda b: rag.create_vault(b.get("name"), b.get("path"), b.get("profileDir") or None),
+    "/api/rag/agent": lambda b: {"ok": rag.install_agent(rag._find(str(b.get("path", "")))),
+                                 "message": "Scheduled (launchd agent: starts at login)."},
+    "/api/chat/browsers": chat.browsers,
+    "/api/chat/open": lambda b: (chat.launch(str(b.get("id", "")), b.get("browser"), b.get("profile"))
+                                 if b.get("browser") else chat.open_window(str(b.get("id", "")))),
+    "/api/package/export": lambda b: package.export_package(str(b.get("dest", ""))),
+    "/api/package/update": lambda b: package.apply_update(str(b.get("zip", ""))),
+    "/api/usage/install": usage.install,
+    "/api/attention/notify": attention_notify,
+    "/api/phone/test": phone.test,
+    "/api/phone/access": lambda b: phone_server.status(),
+    "/api/phone/pair": phone_server.pair_start,
+    "/api/phone/pair-cancel": phone_server.pair_cancel,
+    "/api/phone/remove": phone_server.remove_device,
+    "/api/phone/push-test": phone_server.push_test,
+    "/api/phone/https-retry": phone_server.https_retry,
+    "/api/attention/summary": attention_summary,
+    "/api/restore/list": restore.listing,
+    "/api/restore/resume": restore.resume,
+    "/api/restore/dismiss": restore.dismiss,
+    "/api/app/show": show_window,
+}
+
+
+def _new_session(b):
+    import uuid
+    name = clean_name(b.get("name")) or None
+    tag = uuid.uuid4().hex[:12] if name else None
+    res = scanner.new_session(b.get("cwd"), b.get("profileDir"), terminals, name=name, tag=tag)
+    if name and res.get("terminalId"):
+        try:
+            t = terminals.get(res["terminalId"])
+            t.title = name
+            t.meta["named"] = True
+        except ValueError:
+            pass
+    return res
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _host_ok(self):
+        # Block DNS-rebinding: only answer requests addressed to localhost.
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+        return host in ALLOWED_HOSTS
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj).encode(), "application/json")
+
+    # ---------------------------------------------------------------- POST (actions)
+    def do_POST(self):
+        # Actions start/stop processes and type into terminals, so other web pages must not be able to
+        # trigger them: require localhost Host, a same-origin Origin (if sent), a JSON body and a custom
+        # header (custom headers force a CORS preflight, which this server never approves).
+        origin = self.headers.get("Origin")
+        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(min(n, 2_000_000))
+        if (not self._host_ok() or self.headers.get("X-Agent-Dashboard") != "1"
+                or "application/json" not in (self.headers.get("Content-Type") or "")
+                or (origin and origin.split("://", 1)[-1].rsplit(":", 1)[0] not in ALLOWED_HOSTS)):
+            return self._json(403, {"error": "forbidden"})
+        try:
+            body = json.loads(raw or b"{}")
+            if not isinstance(body, dict):
+                body = {}
+            path = self.path.split("?", 1)[0]
+            m = re.fullmatch(r"/api/term/(t\d+)/(input|resize|close)", path)
+            if m:
+                tid, op = m.groups()
+                if op == "input":
+                    terminals.get(tid).write(str(body.get("data", "")))
+                elif op == "resize":
+                    terminals.get(tid).resize(int(body["rows"]), int(body["cols"]))
+                else:
+                    terminals.close(tid)
+                return self._json(200, {"ok": True})
+            if path == "/api/stop":
+                pid = int(body.get("pid"))
+                tid = terminals.by_pid().get(pid)
+                if tid:  # in-app session: stopping the terminal kills its process tree
+                    terminals.get(tid).kill()
+                    return self._json(200, {"ok": True, "message": f"Stopped PID {pid}. Its session can be resumed later."})
+                return self._json(200, scanner.stop_agent(pid, body.get("startedAt")))
+            if path == "/api/settings":
+                for k in ("startAtLogin", "startWithWindows"):
+                    if k in body:
+                        set_startup(bool(body.pop(k)))
+                agentscan.save_settings(body.get("settings") or {})
+                phone_server.kick()
+                return self._json(200, settings_payload())
+            fn = POSTS.get(path)
+            if fn is None:
+                return self._json(404, {"error": "not found"})
+            return self._json(200, fn(body))
+        except (ValueError, TypeError, KeyError) as e:
+            return self._json(400, {"error": str(e)})
+        except Exception as e:  # never kill the server thread silently
+            import traceback
+            traceback.print_exc()
+            return self._json(500, {"error": f"{type(e).__name__}: {e}"})
+
+    # ---------------------------------------------------------------- GET
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, b"forbidden", "text/plain")
+        path = self.path.split("?", 1)[0]
+        if path == "/api/state":
+            snap = scanner.snapshot()
+            by_pid = terminals.by_pid()
+            by_sid = {t["sessionId"]: t["id"] for t in terminals.list() if t.get("alive") and t.get("sessionId")}
+            for a in snap["agents"]:
+                if a["pid"] in by_pid:
+                    a["terminalId"] = by_pid[a["pid"]]
+                elif a.get("sessionId") in by_sid or a.get("resumedFrom") in by_sid:
+                    a["terminalId"] = by_sid.get(a.get("sessionId")) or by_sid.get(a.get("resumedFrom"))
+            return self._json(200, names.apply_agents(snap))
+        if path == "/api/sessions":
+            snap = scanner.sessions_snapshot()
+            by_pid = terminals.by_pid()
+            for s in snap["sessions"]:
+                if s.get("runningPid") in by_pid:
+                    s["terminalId"] = by_pid[s["runningPid"]]
+            return self._json(200, names.apply_sessions(snap))
+        if path == "/api/rag":
+            return self._json(200, rag.status())
+        if path == "/api/chat":
+            return self._json(200, {"accounts": chat.accounts()})
+        if path == "/api/terms":
+            return self._json(200, {"terminals": terminals.list(), "available": terminals.available})
+        if path == "/api/settings":
+            return self._json(200, settings_payload(include_tools="tools=1" in self.path))
+        m = re.fullmatch(r"/api/term/(t\d+)/stream", path)
+        if m:
+            return self._stream(m.group(1))
+        if path == "/":
+            path = "/index.html"
+        full = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))
+        if not full.startswith(STATIC + os.sep) or not os.path.isfile(full):
+            return self._send(404, b"not found", "text/plain")
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype.endswith("javascript"):
+            ctype += "; charset=utf-8"
+        with open(full, "rb") as f:
+            self._send(200, f.read(), ctype)
+
+    def _stream(self, tid):
+        """Server-Sent Events: replay scrollback, then live output, then an exit event."""
+        try:
+            term = terminals.get(tid)
+        except ValueError:
+            return self._send(404, b"unknown terminal", "text/plain")
+        q, replay = term.subscribe()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        def send(event, payload):
+            self.wfile.write(f"event: {event}\ndata: {json.dumps(payload)}\n\n".encode())
+            self.wfile.flush()
+
+        try:
+            send("replay", replay)
+            if not term.alive:
+                send("exit", term.exit_code)
+                return
+            while True:
+                try:
+                    kind, data = q.get(timeout=15)
+                except queue.Empty:
+                    self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+                    continue
+                if kind == "data":
+                    # coalesce whatever else is already queued into one message
+                    while True:
+                        try:
+                            k2, d2 = q.get_nowait()
+                        except queue.Empty:
+                            break
+                        if k2 != "data":
+                            send("data", data)
+                            kind, data = k2, d2
+                            break
+                        data += d2
+                if kind == "data":
+                    send("data", data)
+                else:
+                    send("exit", data)
+                    return
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            term.unsubscribe(q)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+
+def make_server(port=0):
+    return Server(("127.0.0.1", port), Handler)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8770)
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args()
+    try:
+        srv = make_server(args.port)
+    except OSError:
+        raise SystemExit(f"Port {args.port} is already in use.")
+    start_background()
+    url = f"http://127.0.0.1:{args.port}"
+    print(f"gRill (browser mode) at {url}  (Ctrl+C to stop)")
+    if not args.no_browser:
+        macos.open_url(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        terminals.shutdown()
+
+
+if __name__ == "__main__":
+    main()

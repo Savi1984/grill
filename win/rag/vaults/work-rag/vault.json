@@ -1,0 +1,11 @@
+{
+  "name": "Work-RAG",
+  "vault": "{{CLAUDEVAULT}}/Work-RAG",
+  "chroma": "chroma_db",
+  "state": "state",
+  "collection": "vault",
+  "mcpName": "local-rag-work",
+  "sessionDirs": [
+    "{{HOME}}/.claude-work/projects"
+  ]
+}
