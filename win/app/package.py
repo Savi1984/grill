@@ -29,7 +29,7 @@ Full guide: README.md in this folder.
 NEW PC
   1. Install Python 3.11+ from python.org (tick "Add python.exe to PATH") and Claude Code
      (for Windows, and/or inside WSL: curl -fsSL https://claude.ai/install.sh | bash).
-  2. Unzip this package to a folder you'll keep, e.g. C:\\DIM\\AgentDashboard\\Win
+  2. Unzip this package to a folder you'll keep, e.g. C:\\Tools\\gRill
   3. Right-click Install.ps1 > Run with PowerShell
      (installs pywebview + pywinpty and makes the gRill Start menu / desktop shortcuts)
   4. Open "gRill", then finish setup in Settings (accounts / sign-in incl. WSL, Claude chat, Local RAG).

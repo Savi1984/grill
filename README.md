@@ -28,6 +28,9 @@ A local desktop dashboard for **Claude Code** and other AI coding agents, for ma
 | [`mac/`](mac) | macOS 11+ (menu-bar app) | [mac/README.md](mac/README.md) |
 | [`win/`](win) | Windows 10/11, plus sessions in WSL | [win/README.md](win/README.md) |
 
+**Download:** get the zip for your computer from the [latest release](https://github.com/Savi1984/grill/releases/latest)
+and follow `HOW TO INSTALL.txt` inside. Already have gRill? **Settings → This app → Update from package…** and pick the zip.
+
 ## Privacy and security
 
 Everything runs on your own computer. The app's server listens on `127.0.0.1` only, and gRill never
