@@ -141,3 +141,38 @@ main > section + section { margin-top: 0; }
 .settings code, .stable .path { overflow-wrap: anywhere; }
 .stable td.row-actions { white-space: normal; }
 .stable td.row-actions .btn { margin: 2px 0; }
+
+/* ---- subagents (subagents.js) ---- */
+.sub-list { display: flex; flex-direction: column; gap: 1px; margin: 0 0 4px 17px; padding-left: 6px; border-left: 1px solid var(--border); }
+.sub-row, .sub-more { font: inherit; font-size: 12.5px; display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 4px 7px;
+  border: 0; border-radius: 6px; background: none; color: var(--text-secondary); text-align: left; cursor: pointer; }
+.sub-more { font-size: 11.5px; }
+.sub-row:hover, .sub-more:hover { background: var(--surface-2); color: var(--text-primary); }
+.sub-row.active { background: var(--surface-2); color: var(--text-primary); font-weight: 600; }
+.sub-row:focus-visible, .sub-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.sub-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-mark { flex: none; width: 10px; text-align: center; font-size: 11px; }
+.sub-mark.done { color: var(--good); }
+.sub-mark.working { width: 7px; height: 7px; margin: 0 1.5px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s infinite; }
+@media (prefers-reduced-motion: reduce) { .sub-mark.working { animation: none; } }
+.ctx-menu { position: fixed; z-index: 30; min-width: 180px; padding: 4px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-1); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28); }
+.ctx-menu button { font: inherit; font-size: 13px; display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 5px;
+  background: none; color: var(--text-primary); text-align: left; cursor: pointer; }
+.ctx-menu button:hover, .ctx-menu button:focus { background: var(--surface-2); outline: none; }
+.dlg textarea { font: inherit; font-size: 13.5px; width: 100%; box-sizing: border-box; resize: vertical; padding: 7px 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--page); color: var(--text-primary); }
+main.subagent { max-width: 980px; gap: 12px; }
+.sub-head { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.sub-head h2 { font-size: 17px; overflow-wrap: anywhere; }
+.sub-acts { display: flex; gap: 6px; flex: none; }
+.sub-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.sub-msg { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+.sub-msg.result { border-color: color-mix(in srgb, var(--good) 50%, var(--border)); }
+.sub-msg h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.sub-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.sub-tool { font-size: 12.5px; color: var(--text-secondary); padding: 0 4px; }
+.sub-tool summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-tool summary em { color: var(--critical); font-style: normal; }
+.sub-tool pre { margin: 6px 0; padding: 8px 10px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--surface-2); border-radius: 8px; font-size: 12px; }

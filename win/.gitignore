@@ -23,6 +23,7 @@ accounts.json
 instance.json
 open-tabs.json
 session-names.json
+subagent-names.json
 chat-choices.json
 wsl-cache.json
 wsl-sessions.json

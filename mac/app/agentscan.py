@@ -952,6 +952,7 @@ class Scanner:
 
     # ---- 30-day history from transcripts (per account, per local day; projects and models too)
     def scan_history(self, days=30):
+        import switch_account
         settings = load_settings()
         cutoff = time.time() - days * 86400
         today = datetime.now().date()
@@ -973,9 +974,12 @@ class Scanner:
                 if not st:
                     continue
                 proj = None
+                moved = switch_account.session_id_of(f) in switch_account.moves()
                 for (ts, model, i, o, cr, cw) in st["msgs"].values():
                     if not ts:
                         continue
+                    if moved and not switch_account.counts_for(prof["configDir"], f, ts):
+                        continue  # copied history from before a Switch account: counted for the old account
                     d = datetime.fromtimestamp(ts / 1000).date().isoformat()
                     if d not in per_day:
                         continue
@@ -1035,6 +1039,7 @@ class Scanner:
 
     # ---- past sessions index (top-level transcripts, last 90 days)
     def _index_sessions(self, settings, days=90):
+        import switch_account
         cutoff = time.time() - days * 86400
         out = {}
         for prof in claude_profiles(settings):
@@ -1056,6 +1061,12 @@ class Scanner:
                     if sst:
                         for k, v in self.transcripts.totals(sst).items():
                             tot[k] += v
+                if sid in out:  # same session in two accounts (Switch account): show the copy it lives in now
+                    owner = switch_account.current_owner(sid)
+                    if owner and _norm(owner) != _norm(prof["configDir"]):
+                        continue
+                    if not owner and (out[sid]["end"] or 0) >= (st["last"] or 0):
+                        continue
                 models = sorted(st["models"].items(), key=lambda kv: -kv[1])
                 files = sorted(st["files"].items(), key=lambda kv: -kv[1])
                 out[sid] = {

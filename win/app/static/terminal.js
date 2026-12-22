@@ -1,8 +1,8 @@
 "use strict";
 // In-app terminals: xterm.js panes connected to pty processes on the server (terminals.py).
-// Output arrives over Server-Sent Events; keystrokes are POSTed in order (one request in flight).
+// Output of all tabs arrives over one Server-Sent Events stream; keystrokes are POSTed in order (one request in flight).
 
-const terms = new Map(); // id -> { info, xt, fit, es, pane, tab, opened, ended, inbox, sending }
+const terms = new Map(); // id -> { info, xt, fit, pane, tab, opened, ended, inbox, sending, watched, loaded }
 let currentView = "dashboard";
 const native = () => (window.pywebview && window.pywebview.api) || null;
 
@@ -60,7 +60,7 @@ async function syncTerminals() {
   const ids = new Set(list.map((t) => t.id));
   for (const info of list) {
     if (!terms.has(info.id)) attachTerminal(info);
-    else terms.get(info.id).info = info;
+    else { terms.get(info.id).info = info; watchTerminal(terms.get(info.id)); } // no-op unless its watch failed
   }
   for (const id of [...terms.keys()]) if (!ids.has(id)) removeTerminal(id);
   $("openLabel").hidden = terms.size === 0;
@@ -68,6 +68,37 @@ async function syncTerminals() {
 }
 setInterval(syncTerminals, 5000);
 syncTerminals();
+
+// ---------------- output stream (one for all tabs: the browser allows only 6 connections to the server, and a
+// stream per tab used them all up at 6 sessions, which froze typing and every button)
+let streamId = null; // null while (re)connecting
+function connectStream() {
+  const es = new EventSource("/api/terms/stream");
+  const on = (event, fn) => es.addEventListener(event, (e) => {
+    const m = JSON.parse(e.data), t = terms.get(m.id);
+    if (t) fn(t, m.data);
+  });
+  es.addEventListener("hello", (e) => {
+    streamId = JSON.parse(e.data).stream;
+    for (const t of terms.values()) watchTerminal(t);
+  });
+  on("replay", (t, data) => { t.loaded = true; t.xt.reset(); t.xt.write(data); });
+  on("data", (t, data) => t.xt.write(data));
+  on("exit", (t, code) => markEnded(t, code));
+  es.onerror = () => {
+    streamId = null; // the browser reconnects by itself, then "hello" asks for every tab again
+    if (es.readyState === EventSource.CLOSED) setTimeout(connectStream, 2000);
+  };
+}
+connectStream();
+
+async function watchTerminal(t) {
+  const sid = streamId;
+  if (!sid || t.watched === sid || (t.ended && t.loaded)) return;
+  t.watched = sid;
+  try { await post(`/api/term/${t.info.id}/watch`, { stream: sid }); }
+  catch (e) { if (t.watched === sid) t.watched = null; } // syncTerminals tries again
+}
 
 function attachTerminal(info) {
   const xt = new Terminal({
@@ -106,7 +137,8 @@ function attachTerminal(info) {
   tab.onclick = (e) => (e.target.classList.contains("x") ? closeTerminal(info.id) : showView("term:" + info.id));
   $("termTabs").appendChild(tab);
 
-  const t = { info, xt, fit, pane, tab, opened: false, ended: !info.alive, inbox: "", sending: false };
+  const t = { info, xt, fit, pane, tab, opened: false, ended: !info.alive, inbox: "", sending: false,
+    watched: null, loaded: false };
   terms.set(info.id, t);
 
   // keystrokes -> server, strictly in order
@@ -170,13 +202,7 @@ function attachTerminal(info) {
   pane.querySelector('[data-act="stop"]').onclick = () => stopTerminal(info.id);
   pane.querySelector('[data-act="close"]').onclick = () => closeTerminal(info.id);
 
-  // output stream
-  const es = new EventSource(`/api/term/${info.id}/stream`);
-  t.es = es;
-  es.addEventListener("replay", (e) => { xt.reset(); xt.write(JSON.parse(e.data)); });
-  es.addEventListener("data", (e) => xt.write(JSON.parse(e.data)));
-  es.addEventListener("exit", (e) => { markEnded(t, JSON.parse(e.data)); es.close(); });
-  es.onerror = () => { if (t.ended) es.close(); };
+  watchTerminal(t);
   $("openLabel").hidden = false;
   updateTermTabs();
   return t;
@@ -214,7 +240,6 @@ function markEnded(t, code) {
 function removeTerminal(id) {
   const t = terms.get(id);
   if (!t) return;
-  try { t.es && t.es.close(); } catch (e) {}
   t.xt.dispose();
   t.pane.remove();
   t.tab.remove();

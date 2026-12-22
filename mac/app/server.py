@@ -10,10 +10,10 @@ import argparse
 import json
 import mimetypes
 import os
-import queue
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 import agentscan
 import chat
@@ -25,10 +25,12 @@ import phone
 import phone_server
 import rag
 import rag_search
+import switch_account
 import usage
 from agentscan import Scanner
 from names import Names, clean as clean_name
 from restore import Restore
+from subagents import Subagents
 from terminals import TerminalManager
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +44,7 @@ scanner.on_session_end = rag.session_ended  # update the linked Local RAG when a
 terminals = TerminalManager()
 names = Names(scanner, terminals)
 restore = Restore(scanner, terminals, names)
+subagents = Subagents(scanner, terminals)
 limits = limitwatch.Watcher(scanner)
 window_hooks = {}  # set by AgentDashboard.py: {"show": fn, "js": fn(code)}
 
@@ -143,6 +146,8 @@ POSTS = {
                                                     title=names.get(str(b.get("sessionId", "")))),
     "/api/session/new": lambda b: _new_session(b),
     "/api/session/rename": names.rename,
+    "/api/subagent/rename": subagents.rename,
+    "/api/session/switch": lambda b: switch_account.switch(scanner, terminals, names, b),
     "/api/profile/login": lambda b: scanner.login_profile(b.get("profileDir"), terminals),
     "/api/rag/search": rag_search.search,
     "/api/rag/open": rag_search.open_note,
@@ -228,13 +233,15 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 body = {}
             path = self.path.split("?", 1)[0]
-            m = re.fullmatch(r"/api/term/(t\d+)/(input|resize|close)", path)
+            m = re.fullmatch(r"/api/term/(t\d+)/(input|resize|close|watch)", path)
             if m:
                 tid, op = m.groups()
                 if op == "input":
                     terminals.get(tid).write(str(body.get("data", "")))
                 elif op == "resize":
                     terminals.get(tid).resize(int(body["rows"]), int(body["cols"]))
+                elif op == "watch":
+                    terminals.watch(tid, str(body.get("stream", "")))
                 else:
                     terminals.close(tid)
                 return self._json(200, {"ok": True})
@@ -293,9 +300,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"terminals": terminals.list(), "available": terminals.available})
         if path == "/api/settings":
             return self._json(200, settings_payload(include_tools="tools=1" in self.path))
-        m = re.fullmatch(r"/api/term/(t\d+)/stream", path)
-        if m:
-            return self._stream(m.group(1))
+        if path == "/api/subagents":
+            return self._json(200, subagents.listing())
+        if path in ("/api/subagents/types", "/api/subagent"):
+            q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+            try:
+                return self._json(200, subagents.types(q.get("term")) if path.endswith("types")
+                                  else subagents.conversation(q.get("session"), q.get("id")))
+            except (ValueError, OSError) as e:
+                return self._json(404, {"error": str(e)})
+        if path == "/api/terms/stream":
+            return self._stream()
         if path == "/":
             path = "/index.html"
         full = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))
@@ -307,57 +322,36 @@ class Handler(BaseHTTPRequestHandler):
         with open(full, "rb") as f:
             self._send(200, f.read(), ctype)
 
-    def _stream(self, tid):
-        """Server-Sent Events: replay scrollback, then live output, then an exit event."""
-        try:
-            term = terminals.get(tid)
-        except ValueError:
-            return self._send(404, b"unknown terminal", "text/plain")
-        q, replay = term.subscribe()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.close_connection = True
+    def _stream(self):
+        """Server-Sent Events for all tabs of one page. First its stream id; the page then asks for each tab with
+        POST /api/term/<id>/watch and gets that tab's scrollback, live output and exit event here."""
+        stream = terminals.open_stream()
 
         def send(event, payload):
             self.wfile.write(f"event: {event}\ndata: {json.dumps(payload)}\n\n".encode())
-            self.wfile.flush()
 
         try:
-            send("replay", replay)
-            if not term.alive:
-                send("exit", term.exit_code)
-                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            send("hello", {"stream": stream.id})
+            self.wfile.flush()
             while True:
-                try:
-                    kind, data = q.get(timeout=15)
-                except queue.Empty:
+                items = stream.read(timeout=15)
+                if not items:
                     self.wfile.write(b": keepalive\n\n")
-                    self.wfile.flush()
-                    continue
-                if kind == "data":
-                    # coalesce whatever else is already queued into one message
-                    while True:
-                        try:
-                            k2, d2 = q.get_nowait()
-                        except queue.Empty:
-                            break
-                        if k2 != "data":
-                            send("data", data)
-                            kind, data = k2, d2
-                            break
-                        data += d2
-                if kind == "data":
-                    send("data", data)
-                else:
-                    send("exit", data)
-                    return
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                for tid, kind, data in items:
+                    send(kind, {"id": tid, "data": data})
+                    if kind == "exit":
+                        stream.forget(tid)
+                self.wfile.flush()
+        except OSError:  # the page went away
             pass
         finally:
-            term.unsubscribe(q)
+            terminals.close_stream(stream)
 
 
 class Server(ThreadingHTTPServer):

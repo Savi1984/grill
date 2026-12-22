@@ -70,6 +70,13 @@ files it replaces (`*.bak-<date>`), and never deletes notes, indexes or sign-ins
 - **Terminal tabs:** ⌘C copies the selection (Ctrl+C goes to the program), ⌘V pastes, ⌘A selects all,
   ⌘K clears, Shift+Enter is a newline in Claude's prompt. Links open in your browser; "c to copy" copies.
 - **Rename** a session: the tab's Rename button, double-click the tab, or Rename in Sessions.
+- **Switch account** (session tab, Running or Sessions): continue a session under another signed-in Claude account (e.g. when one
+  is near its limit). gRill stops it if it's running, copies its history to that account and resumes it there;
+  the original stays in the old account, and Usage keeps counting earlier messages for the old account.
+- **Subagents** are listed under their session in the left menu: running ones first, earlier ones folded. Click one to
+  read its conversation (read-only), right-click it to rename it (only in gRill). To start one, right-click the session →
+  **Ask for a subagent**: the request goes into the session's input box and you press Enter. Resuming a session lists
+  its old subagents without starting them.
 - **Colours:** blinking blue = working, pulsing orange = needs your input, green = finished and not seen.
   When the app isn't in front: a notification, a Dock bounce, and a count on the Dock icon.
 - **From last time:** sessions that were open when the app closed are listed in the sidebar; click to
@@ -173,6 +180,7 @@ app/
   terminals.py      in-app terminals on a Unix pty (stdlib pty.fork)
   names.py  restore.py  usage.py  chat.py  copilot.py  rag.py  package.py
   limitwatch.py  menubar.py  gitinfo.py  rag_search.py  plan-limit warnings, menu bar, Git per session, vault search
+  subagents.py      each open session's subagents: list, conversation, names (read-only on Claude's files)
   phone.py          ntfy alerts            phone_server.py  phone access over Tailscale (static/phone/ is its page)
   statusline.py     Claude Code status line that records plan usage
   static/           the UI (index.html, app.js, … plus the page scripts that were extensions)

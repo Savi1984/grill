@@ -167,6 +167,9 @@
     <!-- In-app terminals -->
     <div class="view terms-view" id="view-terms" hidden></div>
 
+    <!-- One subagent's conversation (subagents.js) -->
+    <div class="view" id="view-subagent" hidden><main class="subagent" id="subagentRoot"></main></div>
+
     <!-- Settings -->
     <div class="view" id="view-settings" hidden>
       <main class="settings" id="settingsRoot"><div class="empty">Loading settings…</div></main>
@@ -175,6 +178,27 @@
 </div>
 
 <!-- ============ New session dialog ============ -->
+<dialog id="subDlg" class="dlg">
+  <form method="dialog" id="subForm">
+    <h2>Ask for a subagent</h2>
+    <p class="hint" id="subFor"></p>
+    <label class="field">Name
+      <input id="subName" maxlength="60" required autocomplete="off" placeholder="e.g. Review API code">
+    </label>
+    <label class="field">Task
+      <textarea id="subTask" rows="5" required placeholder="What should it do, and what should it report back?"></textarea>
+    </label>
+    <label class="field">Type
+      <select id="subType"></select>
+    </label>
+    <p class="hint">This puts the request in the session's input box. Check it, then press Enter to send it.</p>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="subCancel">Cancel</button>
+      <button type="submit" class="btn primary">Add to input</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="newDlg" class="dlg">
   <form method="dialog" id="newForm">
     <h2>New Claude Code session</h2>
@@ -210,7 +234,9 @@
 <script src="/chat.js"></script>
 <script src="/term_links.js"></script>
 <script src="/session_names.js"></script>
+<script src="/switch_account.js"></script>
 <script src="/attention.js"></script>
+<script src="/subagents.js"></script>
 <script src="/restore_tabs.js"></script>
 <script src="/usage_limits.js"></script>
 <script src="/usage_insights.js"></script>

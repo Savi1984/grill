@@ -1,7 +1,7 @@
 """In-app terminals: run `claude` (or any CLI) in a Unix pseudo-terminal and stream it to xterm.js in the
 app window.
 
-Output goes to the page over Server-Sent Events, keystrokes come back as POSTs. Each terminal keeps a
+Output goes to the page over Server-Sent Events (one stream for all tabs), keystrokes come back as POSTs. Each terminal keeps a
 scrollback buffer, so a tab re-opened after a page reload replays what was on screen.
 
 Same API as the Windows version (pywinpty / ConPTY): create / get / close / list / by_pid / shutdown, and
@@ -24,6 +24,7 @@ import struct
 import termios
 import threading
 import time
+import uuid
 import warnings
 
 import macos
@@ -33,6 +34,74 @@ SCROLLBACK_CHARS = 400_000
 
 def _set_size(fd, rows, cols):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+class Stream:
+    """One page's output stream, shared by all its tabs. Browsers allow only 6 connections per server, so one
+    stream per tab froze the whole page (typing included) once 6 sessions were open."""
+
+    def __init__(self, sid):
+        self.id = sid
+        self._q = queue.Queue()
+        self._channels: dict[str, _Channel] = {}
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def watch(self, term):
+        """Send the terminal's scrollback, then its live output (and its exit). Watching again starts over."""
+        with self._lock:
+            if self._closed:
+                raise ValueError("unknown stream")
+            old = self._channels.pop(term.id, None)
+            if old:
+                old.term.unsubscribe(old)
+            ch = self._channels[term.id] = _Channel(self._q, term)
+            term.subscribe(ch)
+
+    def read(self, timeout):
+        """Everything queued, as [tid, kind, data] in order per terminal, with each terminal's consecutive
+        output merged. Empty list after `timeout` seconds without output."""
+        try:
+            items = [self._q.get(timeout=timeout)]
+        except queue.Empty:
+            return []
+        for _ in range(self._q.qsize()):
+            try:
+                items.append(self._q.get_nowait())
+            except queue.Empty:
+                break
+        out, last = [], {}
+        for tid, kind, data in items:
+            prev = last.get(tid)
+            if kind == "data" and prev and prev[1] == "data":
+                prev[2].append(data)
+            else:
+                last[tid] = [tid, kind, [data] if kind == "data" else data]
+                out.append(last[tid])
+        return [(tid, kind, "".join(data) if kind == "data" else data) for tid, kind, data in out]
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            channels = list(self._channels.values())
+            self._channels.clear()
+        for ch in channels:
+            ch.term.unsubscribe(ch)
+
+    def forget(self, tid):
+        """The terminal ended: don't keep it (and its scrollback) in memory."""
+        with self._lock:
+            ch = self._channels.pop(tid, None)
+        if ch:
+            ch.term.unsubscribe(ch)
+
+
+class _Channel:
+    def __init__(self, q, term):
+        self._q, self.term = q, term
+
+    def put(self, kind, data):
+        self._q.put((self.term.id, kind, data))
 
 
 class Terminal:
@@ -48,7 +117,8 @@ class Terminal:
         self._buf_len = 0
         self._total = 0          # characters received since start (the buffer drops old ones)
         self.rows, self.cols = rows, cols
-        self._subs: list[queue.Queue] = []
+        self._subs: list[_Channel] = []
+        self._ended = False      # the exit event went out (set under _lock)
         self._lock = threading.Lock()
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         max_fd = min(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 4096)
@@ -95,9 +165,8 @@ class Terminal:
                 self._total += len(data)
                 while self._buf_len > SCROLLBACK_CHARS and len(self._buf) > 1:
                     self._buf_len -= len(self._buf.pop(0))
-                subs = list(self._subs)
-            for q in subs:
-                q.put(("data", data))
+                for ch in self._subs:  # under the lock, so a new subscriber's replay and live output can't mix
+                    ch.put("data", data)
         self.alive = False
         self._wait()
         try:
@@ -105,9 +174,10 @@ class Terminal:
         except OSError:
             pass
         with self._lock:
+            self._ended = True
             subs = list(self._subs)
-        for q in subs:
-            q.put(("exit", self.exit_code))
+        for ch in subs:
+            ch.put("exit", self.exit_code)
 
     def _exited(self):
         try:
@@ -127,17 +197,18 @@ class Terminal:
                 return
             time.sleep(0.1)
 
-    def subscribe(self):
-        q = queue.Queue()
+    def subscribe(self, ch):
         with self._lock:
-            replay = "".join(self._buf)
-            self._subs.append(q)
-        return q, replay
+            ch.put("replay", "".join(self._buf))
+            if self._ended:
+                ch.put("exit", self.exit_code)
+            else:
+                self._subs.append(ch)
 
-    def unsubscribe(self, q):
+    def unsubscribe(self, ch):
         with self._lock:
-            if q in self._subs:
-                self._subs.remove(q)
+            if ch in self._subs:
+                self._subs.remove(ch)
 
     def write(self, data):
         if self.alive:
@@ -189,6 +260,7 @@ class TerminalManager:
     def __init__(self):
         self._terms: dict[str, Terminal] = {}
         self._ids = itertools.count(1)
+        self._streams: dict[str, Stream] = {}
         self._lock = threading.Lock()
         self.before_shutdown = []  # callbacks run before the terminals are stopped (restore.py saves tabs)
 
@@ -210,6 +282,23 @@ class TerminalManager:
         if not t:
             raise ValueError("unknown terminal")
         return t
+
+    def open_stream(self) -> Stream:
+        s = Stream(uuid.uuid4().hex)
+        with self._lock:
+            self._streams[s.id] = s
+        return s
+
+    def close_stream(self, s):
+        with self._lock:
+            self._streams.pop(s.id, None)
+        s.close()
+
+    def watch(self, tid, stream_id):
+        s = self._streams.get(stream_id)
+        if not s:
+            raise ValueError("unknown stream")
+        s.watch(self.get(tid))
 
     def close(self, tid):
         t = self.get(tid)

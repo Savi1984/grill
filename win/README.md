@@ -54,6 +54,14 @@ If group policy blocks `powershell.exe`, the app itself falls back to `pwsh.exe`
   When the app isn't in front: a Windows notification and a taskbar flash.
 - **From last time:** sessions open when the app closed are listed in the sidebar; click to resume
   (or turn on *Reopen sessions*).
+- **Subagents** are listed under their session in the left menu: running ones first, earlier ones folded. Click one to
+  read its conversation (read-only), right-click it to rename it (only in gRill). To start one, right-click the session →
+  **Ask for a subagent**: the request goes into the session's input box and you press Enter. Resuming a session lists
+  its old subagents without starting them.
+- **Switch account** (session tab, Running or Sessions): continue a session under another signed-in Claude account, e.g. when one is near
+  its limit. gRill stops it if running, copies its history to that account and resumes it there; the original stays,
+  and Usage keeps earlier messages on the old account. Windows sessions move between Windows accounts, WSL ones
+  between accounts in the same (running) distro.
 - **Repos** (Dashboard / Running rows): branch, changes, ahead / behind for each repo a session started in,
   edited, or `cd`'d into. Read-only `git status` only, nothing is fetched.
 - **System tray:** gRill icon with a count of sessions waiting for you, plan usage, Open / Quit. Windows may hide
@@ -114,6 +122,7 @@ app/
   terminals.py      in-app terminals on ConPTY (pywinpty)
   menubar.py        the system tray icon       gitinfo.py   Git per session
   names.py  restore.py  usage.py  chat.py  copilot.py  rag.py  rag_search.py  package.py  limitwatch.py
+  subagents.py      each open session's subagents: list, conversation, names (read-only on Claude's files)
   phone.py          ntfy alerts                phone_server.py  phone access (static/phone/ is its page)
   phone_relay.py    runs in WSL: Tailscale side of phone access (relay + tailscale serve)
   statusline.py     Claude Code status line that records plan usage

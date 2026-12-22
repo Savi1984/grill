@@ -6,6 +6,9 @@ A local desktop dashboard for **Claude Code** and other AI coding agents, for ma
   Cursor, VS Code, Ollama, … with the account each one uses.
 - **Several Claude accounts** side by side (e.g. personal and work), each with its own config folder.
 - **Sessions in tabs:** start, resume and stop Claude Code and Copilot sessions in built-in terminal tabs.
+- **Subagents:** each session lists the subagents Claude started: read their conversation, name them, or right-click
+  the session to ask for a new one.
+- **Switch account:** continue a session under another signed-in Claude account, e.g. when one is near its limit.
 - **Usage and plan limits:** token usage, cost estimates and live 5-hour / weekly limit readings, with alerts.
 - **Local RAG:** a notes vault (session history, chat exports, notes) indexed on your machine and searchable by
   Claude through an MCP server, with secrets redacted before indexing.
