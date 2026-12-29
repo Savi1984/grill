@@ -81,6 +81,19 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .term-actions { display: flex; gap: 6px; flex: none; }
 .term-host { flex: 1; min-height: 0; min-width: 0; padding: 6px 0 0 8px; overflow: hidden; }
 .term-host .xterm { height: 100%; }
+.term-body { flex: 1; display: flex; min-height: 0; }
+.term-host .xterm-viewport { scrollbar-width: none; } /* .term-scroll (scrollbar.js) replaces the built-in one */
+.term-host .xterm-viewport::-webkit-scrollbar { display: none; }
+.term-scroll { flex: none; width: 16px; display: flex; flex-direction: column; background: #161618; user-select: none; -webkit-user-select: none; }
+.term-scroll button { flex: none; height: 20px; padding: 0; border: 0; background: none; color: #9a9a9a; font-size: 9px; cursor: pointer; }
+.term-scroll button:hover { color: #fff; background: #2a2a2d; }
+.term-track { flex: 1; min-height: 0; position: relative; touch-action: none; }
+.term-thumb { position: absolute; left: 3px; right: 3px; border-radius: 5px; background: #6b6b70; }
+.term-thumb:hover, .term-scroll.drag .term-thumb { background: #a0a0a6; }
+.term-scroll.app .term-thumb { background: linear-gradient(#0c0c0c, #0c0c0c) center / 6px 2px no-repeat #6b6b70; cursor: ns-resize; }
+.term-scroll.app .term-thumb:hover, .term-scroll.app.drag .term-thumb { background-color: #a0a0a6; }
+.term-scroll.off { opacity: 0.35; pointer-events: none; }
+.term-scroll.off .term-thumb { display: none; }
 .term-ended { flex: none; display: flex; gap: 10px; align-items: center; padding: 10px 14px; background: var(--surface-1);
   border-top: 1px solid var(--border); font-size: 13px; }
 .term-ended[hidden] { display: none; }

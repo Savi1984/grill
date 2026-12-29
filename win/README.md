@@ -48,6 +48,8 @@ If group policy blocks `powershell.exe`, the app itself falls back to `pwsh.exe`
 
 - **New session:** folder (Windows or WSL path), account, optional **Name**. Opens **inside the app** (default),
   in a **Windows Terminal tab**, or a **new console window** (Settings → Sessions).
+- **Scroll bar:** at the right edge of each terminal tab, with ▲ ▼ for the start and the latest. In Claude's
+  fullscreen mode the handle is a spring: hold it and pull up or down to scroll, further is faster.
 - **Terminal tabs:** Ctrl+C copies selected text (with nothing selected it goes to the program), Ctrl+V pastes, right-click copies or pastes, Shift+Enter is a
   newline in Claude's prompt. Links open in your browser; "c to copy" copies.
 - **Colours:** blinking blue = working, pulsing orange = needs your input, green = finished and not seen.

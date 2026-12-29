@@ -127,7 +127,7 @@ function attachTerminal(info) {
         <button class="btn sm" data-act="close" title="Close this tab">Close tab</button>
       </div>
     </div>
-    <div class="term-host"></div>
+    <div class="term-body"><div class="term-host"></div><div class="term-scroll"></div></div>
     <div class="term-ended" hidden></div>`;
   $("view-terms").appendChild(pane);
 
@@ -172,6 +172,7 @@ function attachTerminal(info) {
   pane.querySelector('[data-act="stop"]').onclick = () => stopTerminal(info.id);
   pane.querySelector('[data-act="close"]').onclick = () => closeTerminal(info.id);
 
+  addScrollbar(t); // scrollbar.js
   watchTerminal(t);
   $("openLabel").hidden = false;
   updateTermTabs();
@@ -194,6 +195,7 @@ async function pumpInput(t) {
 function markEnded(t, code) {
   t.ended = true;
   t.info.alive = false;
+  t.redrawScroll();
   const box = t.pane.querySelector(".term-ended");
   const canResume = t.info.kind === "claude" && t.info.sessionId;
   box.innerHTML = `<span>Session ended${code != null ? ` (exit code ${esc(code)})` : ""}.</span>

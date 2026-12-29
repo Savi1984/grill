@@ -67,6 +67,8 @@ files it replaces (`*.bak-<date>`), and never deletes notes, indexes or sign-ins
 - **New session** (top left): folder, account (Claude accounts and Copilot profiles), optional **Name**
   (`--name`). Sessions open **inside the app** (default), in an **iTerm tab**, or a **Terminal window**
   (Settings → Sessions).
+- **Scroll bar:** at the right edge of each terminal tab, with ▲ ▼ for the start and the latest. In Claude's
+  fullscreen mode the handle is a spring: hold it and pull up or down to scroll, further is faster.
 - **Terminal tabs:** ⌘C copies the selection (Ctrl+C goes to the program), ⌘V pastes, ⌘A selects all,
   ⌘K clears, Shift+Enter is a newline in Claude's prompt. Links open in your browser; "c to copy" copies.
 - **Rename** a session: the tab's Rename button, double-click the tab, or Rename in Sessions.
